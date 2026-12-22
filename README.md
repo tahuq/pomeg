@@ -1,103 +1,62 @@
-# pomeg
+# libun
 
-pomeg exists because suffix lint on media types kept going wrong in our scripts.
+libun is an integrity recorder, fingerprinting each item under a folder so that any later drift can be listed precisely.
 
-Suffix lint checks for media types (typescript, single file, no dependencies)
+## Where it helps
 
+Backups on USB disks, mirrored picture collections and hand-delivered build outputs raise an identical question about fidelity. Matching lengths and dates prove very little.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about suffix lint
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/pomeg/releases) and [wiki](https://github.com/tahuq/pomeg/wiki)
-
-## The problem
-
-What goes wrong in practice: multipart boundaries must not appear inside any part body; and separately, browsers sniff content and may ignore a declared type unless nosniff is set.
-
-## Setup
+## Commands
 
 ```sh
-npm install github:tahuq/pomeg
+libun make ~/archive > archive.sha
+libun verify archive.sha /mnt/mirror/archive
+libun diff january.sha march.sha
 ```
 
-Zero dependencies; requires Node 20 or newer.
+Comparing two lists works offline, which lets distant offices exchange them and never ship the data.
 
-## Quick start
+## File layout
 
-```sh
-npx pomeg sample.mime
-```
+One record per row: hex hash, a double space, then the relative location, ordered bytewise. This is the same layout `sha256sum` writes, so existing tools can check a manifest without libun installed. Paths containing newlines are escaped the way GNU coreutils does it.
 
-From code:
+## Speed
 
-```ts
-import { run } from "./index";
+Files are read in one megabyte blocks by a pool of threads, four by default. On a spinning disk, set `--jobs 1`; parallel reads make the head seek and the run takes longer. A cache keyed on inode, size and modification time skips unchanged files when you pass `--quick`, at the cost of missing silent corruption, which is often the thing you wanted to catch.
 
-process.exitCode = run(["--json", "sample.mime"]);
-```
+## What verify reports
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+- `changed` for a path whose digest differs.
+- `missing` for a listed path that is gone.
+- `extra` for a file the manifest has never seen.
+- `moved` when a missing digest reappears under another name.
 
-## Command-line options
+Pairing moves avoids a wall of alarming output after someone renames a folder.
 
-| Option | Effect |
-|---|---|
-| `--apply` | write fixes to a new file |
-| `--from-stdin` | take input on standard input |
-| `--stop` | halt after the first failing check |
+## Exclusions
 
-## Checks
+Patterns in a `.hasrokignore` file at the root are honoured, using the same globbing as your shell. Symbolic links are recorded as links with their target text and are never followed, which keeps a link to `/` from turning a small job into a very long one.
 
-- Type and subtype are case-insensitive, parameter values may not be.
-- Parameters like charset are part of the media type and change its meaning.
-- File extensions map to types differently across operating systems.
+## Exit status
 
-## Common questions
+A clean comparison yields zero, discrepancies yield one, and unreadable entries yield two.
 
-**Large inputs?**
-It reads types incrementally, so memory use stays low.
+## Signing
 
-**Same input, same output?**
-Yes, byte for byte.
+The manifest proves consistency, not origin. If you need the latter, sign the file with `ssh-keygen -Y sign` or your usual key tool and ship the signature next to it.
 
+## Scaling up
 
-## Not supported
+A library of a few hundred thousand photos produces a manifest of some tens of megabytes, which compresses well and loads quickly. Progress is written to standard error as files and bytes completed, leaving standard output clean for redirection. Interrupting `make` leaves no partial file behind when you use `-o`, because the result is written under a temporary name and renamed at the end.
 
-Pathological inputs may be slow; correctness wins.
+## Cross platform trees
 
-## Reporting issues
+macOS stores some accented names in a decomposed Unicode form, while Linux keeps whatever bytes it was given. A naive comparison then reports the same photo as both missing and extra. `--normalize` compares names after NFC conversion and notes how many matched only that way.
 
-Pull requests should add a test that fails before the fix.
+## A routine that works
 
-## Reference
+Make the manifest at the source before copying, store a second copy of it away from the data, and verify on the destination after the drive has been unplugged and reattached. Verifying immediately may read from the operating system cache and prove nothing about what reached the platter.
 
-Multipart boundaries must not appear inside any part body. Browsers sniff content and may ignore a declared type unless nosniff is set. Type and subtype are case-insensitive, parameter values may not be. Parameters like charset are part of the media type and change its meaning. File extensions map to types differently across operating systems. Application/octet-stream is the safe default for unknown binary data.
+## Empty directories
 
-## Example run
-
-```
-[OK] pomeg type=1 multipart boundaries must not appear inside any part body
-[FIXABLE] pomeg type=2 browsers sniff content and may ignore a declared type unless
-[OK] pomeg type=3 type and subtype are case-insensitive, parameter values may 
-[OK] pomeg type=4 parameters like charset are part of the media type and chang
-[FIXABLE] pomeg type=5 file extensions map to types differently across operating sy
-[OK] pomeg type=6 application/octet-stream is the safe default for unknown bin
-[FIXABLE] pomeg type=7 multipart boundaries must not appear inside any part body
-[WARN] pomeg type=8 browsers sniff content and may ignore a declared type unless
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Stable ordering of results. Fails closed; options open it up. Results on stdout, errors on stderr.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+Directories are not listed, so an empty folder that disappears goes unnoticed; pass `--dirs` if that matters to you.
